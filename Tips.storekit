@@ -1,0 +1,172 @@
+{
+  "identifier" : "A11A0001-0000-4000-8000-00000000A0A0",
+  "nonRenewingSubscriptions" : [],
+  "products" : [
+    {
+      "displayPrice" : "0.99",
+      "familyShareable" : false,
+      "internalID" : "A11A0001-0000-4000-8000-000000000001",
+      "localizations" : [
+        {
+          "description" : "A small thank-you toward Aura's continued development.",
+          "displayName" : "Small Tip",
+          "locale" : "en_US"
+        }
+      ],
+      "productID" : "com.aura.monitor.tip.small",
+      "referenceName" : "Small Tip",
+      "type" : "Consumable"
+    },
+    {
+      "displayPrice" : "2.99",
+      "familyShareable" : false,
+      "internalID" : "A11A0001-0000-4000-8000-000000000002",
+      "localizations" : [
+        {
+          "description" : "A nice tip toward new Aura features.",
+          "displayName" : "Medium Tip",
+          "locale" : "en_US"
+        }
+      ],
+      "productID" : "com.aura.monitor.tip.medium",
+      "referenceName" : "Medium Tip",
+      "type" : "Consumable"
+    },
+    {
+      "displayPrice" : "4.99",
+      "familyShareable" : false,
+      "internalID" : "A11A0001-0000-4000-8000-000000000003",
+      "localizations" : [
+        {
+          "description" : "A generous tip that helps fund Aura's development.",
+          "displayName" : "Large Tip",
+          "locale" : "en_US"
+        }
+      ],
+      "productID" : "com.aura.monitor.tip.large",
+      "referenceName" : "Large Tip",
+      "type" : "Consumable"
+    },
+    {
+      "displayPrice" : "9.99",
+      "familyShareable" : false,
+      "internalID" : "A11A0001-0000-4000-8000-000000000004",
+      "localizations" : [
+        {
+          "description" : "A very generous tip. Thank you for supporting Aura!",
+          "displayName" : "Generous Tip",
+          "locale" : "en_US"
+        }
+      ],
+      "productID" : "com.aura.monitor.tip.generous",
+      "referenceName" : "Generous Tip",
+      "type" : "Consumable"
+    }
+  ],
+  "settings" : {
+    "_failTransactionsEnabled" : false,
+    "_locale" : "en_US",
+    "_storefront" : "USA"
+  },
+  "subscriptionGroups" : [
+    {
+      "id" : "A11A0002-0000-4000-8000-00000000B0B0",
+      "localizations" : [],
+      "name" : "Aura Support",
+      "subscriptions" : [
+        {
+          "adHocOffers" : [],
+          "codeOffers" : [],
+          "displayPrice" : "0.99",
+          "familyShareable" : false,
+          "groupNumber" : 1,
+          "internalID" : "A11A0002-0000-4000-8000-000000000001",
+          "introductoryOffer" : null,
+          "localizations" : [
+            {
+              "description" : "Support Aura's development with a small tip every month.",
+              "displayName" : "Small Monthly Tip",
+              "locale" : "en_US"
+            }
+          ],
+          "productID" : "com.aura.monitor.tip.small.monthly",
+          "recurringSubscriptionPeriod" : "P1M",
+          "referenceName" : "Small Monthly Tip",
+          "subscriptionGroupID" : "A11A0002-0000-4000-8000-00000000B0B0",
+          "type" : "RecurringSubscription",
+          "winbackOffers" : []
+        },
+        {
+          "adHocOffers" : [],
+          "codeOffers" : [],
+          "displayPrice" : "2.99",
+          "familyShareable" : false,
+          "groupNumber" : 1,
+          "internalID" : "A11A0002-0000-4000-8000-000000000002",
+          "introductoryOffer" : null,
+          "localizations" : [
+            {
+              "description" : "Support Aura's development with a monthly tip.",
+              "displayName" : "Medium Monthly Tip",
+              "locale" : "en_US"
+            }
+          ],
+          "productID" : "com.aura.monitor.tip.medium.monthly",
+          "recurringSubscriptionPeriod" : "P1M",
+          "referenceName" : "Medium Monthly Tip",
+          "subscriptionGroupID" : "A11A0002-0000-4000-8000-00000000B0B0",
+          "type" : "RecurringSubscription",
+          "winbackOffers" : []
+        },
+        {
+          "adHocOffers" : [],
+          "codeOffers" : [],
+          "displayPrice" : "4.99",
+          "familyShareable" : false,
+          "groupNumber" : 1,
+          "internalID" : "A11A0002-0000-4000-8000-000000000003",
+          "introductoryOffer" : null,
+          "localizations" : [
+            {
+              "description" : "Generously support Aura's development each month.",
+              "displayName" : "Large Monthly Tip",
+              "locale" : "en_US"
+            }
+          ],
+          "productID" : "com.aura.monitor.tip.large.monthly",
+          "recurringSubscriptionPeriod" : "P1M",
+          "referenceName" : "Large Monthly Tip",
+          "subscriptionGroupID" : "A11A0002-0000-4000-8000-00000000B0B0",
+          "type" : "RecurringSubscription",
+          "winbackOffers" : []
+        },
+        {
+          "adHocOffers" : [],
+          "codeOffers" : [],
+          "displayPrice" : "9.99",
+          "familyShareable" : false,
+          "groupNumber" : 1,
+          "internalID" : "A11A0002-0000-4000-8000-000000000004",
+          "introductoryOffer" : null,
+          "localizations" : [
+            {
+              "description" : "Provide generous monthly support for Aura. Thank you!",
+              "displayName" : "Generous Monthly Tip",
+              "locale" : "en_US"
+            }
+          ],
+          "productID" : "com.aura.monitor.tip.generous.monthly",
+          "recurringSubscriptionPeriod" : "P1M",
+          "referenceName" : "Generous Monthly Tip",
+          "subscriptionGroupID" : "A11A0002-0000-4000-8000-00000000B0B0",
+          "type" : "RecurringSubscription",
+          "winbackOffers" : []
+        }
+      ]
+    }
+  ],
+  "version" : {
+    "major" : 3,
+    "minor" : 0
+  }
+}

@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <!-- Mac App Store entitlements: sandboxed, with serial-device access for the
+         AirCube and user-selected file access for the CSV/XLSX/PNG exports. -->
+    <!-- App identity matching the embedded provisioning profile (Xcode injects
+         these automatically; App Store validation requires them to pair the
+         signature with the profile). -->
+    <key>com.apple.application-identifier</key>
+    <string>65JK8K8VGM.CubeAura</string>
+    <key>com.apple.developer.team-identifier</key>
+    <string>65JK8K8VGM</string>
+    <key>com.apple.security.app-sandbox</key>
+    <true/>
+    <key>com.apple.security.device.serial</key>
+    <true/>
+    <key>com.apple.security.files.user-selected.read-write</key>
+    <true/>
+</dict>
+</plist>

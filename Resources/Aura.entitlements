@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <!--
+      Developer ID (non-sandbox) entitlements, for the direct-download path: an
+      un-sandboxed hardened-runtime app needs no special entitlement to open the
+      AirCube serial device, so this file is intentionally minimal.
+
+      For the Mac App Store, use Resources/Aura.appstore.entitlements (sandboxed,
+      with com.apple.security.device.serial, verified to work against the
+      hardware). See STORE.md / APPSTORE.md.
+    -->
+</dict>
+</plist>

@@ -1,0 +1,16 @@
+# Build artifacts
+.build/
+.swiftpm/
+dist/
+*.app/
+*.pkg
+*.dmg
+*.xcarchive
+.DS_Store
+
+# Internal notes (not for the public repo)
+AGENT_CONTRACT.md
+STORE.md
+RELEASE.md
+APPSTORE.md
+Store/
