@@ -22,14 +22,14 @@ public struct AuraOrb: View {
         self.size = size
     }
 
-    private var corner: CGFloat { size * 0.26 }
+    private var corner: CGFloat { size * 0.155 }
 
     /// Legible text + shadow for the fill: dark text on bright (green/yellow)
     /// bands, white on dark (orange/red).
     private var contrast: (text: Color, shadow: Color) {
         let ns = NSColor(color).usingColorSpace(.sRGB)
         let lum = ns.map { 0.2126 * $0.redComponent + 0.7152 * $0.greenComponent + 0.0722 * $0.blueComponent } ?? 0
-        return lum > 0.6 ? (Color(white: 0.12), .white.opacity(0.45)) : (.white, .black.opacity(0.35))
+        return lum > 0.78 ? (Color(white: 0.12), .white.opacity(0.45)) : (.white, .black.opacity(0.35))
     }
 
     public var body: some View {
@@ -37,25 +37,26 @@ public struct AuraOrb: View {
         let shape = RoundedRectangle(cornerRadius: corner, style: .continuous)
         let ink = contrast
         ZStack {
+            // Soft ambient glow behind the glass.
             shape
                 .fill(color)
                 .frame(width: size, height: size)
-                .blur(radius: 36 * s)
-                .opacity(0.5)
+                .blur(radius: 34 * s)
+                .opacity(0.38)
                 .scaleEffect(1.12)
 
+            // A translucent glass tile in the air's color: material base with a
+            // see-through tint gradient, so the window shows through the cube
+            // instead of it reading as an opaque painted block.
             shape
-                .fill(RadialGradient(
-                    colors: [color.opacity(0.98), color.opacity(0.62), color.opacity(0.30)],
-                    center: UnitPoint(x: 0.32, y: 0.28),
-                    startRadius: 2 * s, endRadius: 150 * s))
+                .fill(.ultraThinMaterial)
                 .overlay(shape.fill(LinearGradient(
-                    colors: [.white.opacity(0.28), .white.opacity(0.04), .clear],
+                    colors: [color.opacity(0.58), color.opacity(0.30)],
+                    startPoint: .topLeading, endPoint: .bottomTrailing)))
+                .overlay(shape.fill(LinearGradient(
+                    colors: [.white.opacity(0.22), .white.opacity(0.03), .clear],
                     startPoint: .top, endPoint: .center)))
-                .overlay(shape.fill(LinearGradient(
-                    colors: [.clear, .black.opacity(0.14)],
-                    startPoint: .center, endPoint: .bottom)))
-                .overlay(shape.strokeBorder(.white.opacity(0.18), lineWidth: 1))
+                .overlay(shape.strokeBorder(.white.opacity(0.28), lineWidth: 1))
                 .frame(width: size, height: size)
                 // Symmetric glow (no downward y offset) so the cube sits perfectly
                 // centered in its box rather than floating toward the top.

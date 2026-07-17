@@ -16,38 +16,36 @@ public struct TodayDigestCard: View {
     }
 
     public var body: some View {
-        GlassCard {
-            VStack(alignment: .leading, spacing: 10) {
+        GlassCard(padding: 11) {
+            VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: Space.s) {
                     Label("Today", systemImage: "sun.max").font(.headline)
+                        .help(report.takeaway)
                     Spacer(minLength: 0)
                     comparisonChip
                 }
 
-                Text(report.takeaway)
-                    .font(.callout).foregroundStyle(.primary)
-                    .fixedSize(horizontal: false, vertical: true)
-
-                // The band bar, now labeled and with a legend so it's obvious it
-                // shows how the day's time split across the air-quality bands.
-                VStack(alignment: .leading, spacing: 5) {
-                    Text("Time in each air-quality band")
-                        .font(.caption2.weight(.medium)).foregroundStyle(.secondary)
-                    bandBar.accessibilityLabel(bandBarDescription)
-                    bandLegend
+                // Band bar (small) on the left, the day's numbers beside it on
+                // the right: one compact row instead of two stacked ones.
+                HStack(alignment: .center, spacing: 14) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        bandBar.accessibilityLabel(bandBarDescription)
+                        bandLegend
+                    }
+                    .frame(maxWidth: .infinity)
+                    HStack(spacing: 0) {
+                        MetricStat(value: "AQI \(report.averageAQI)", label: "average")
+                        divider
+                        MetricStat(value: "\(report.peakAQI)", label: "peak")
+                        divider
+                        MetricStat(value: Exposure.label(report.ventilationSeconds), label: "ventilate")
+                    }
+                    .frame(maxWidth: .infinity)
                 }
 
-                HStack(spacing: 0) {
-                    MetricStat(value: "AQI \(report.averageAQI)", label: "average")
-                    divider
-                    MetricStat(value: "\(report.peakAQI)", label: "peak")
-                    divider
-                    MetricStat(value: Exposure.label(report.ventilationSeconds), label: "ventilate")
-                }
-
-                if let latest { comfortRow(latest) }
+                if let latest { Spacer(minLength: 0); comfortRow(latest) }
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
     }
 
@@ -82,7 +80,7 @@ public struct TodayDigestCard: View {
             }
             Spacer(minLength: 0)
         }
-        .padding(.horizontal, 10).padding(.vertical, 7)
+        .padding(.horizontal, 10).padding(.vertical, 5)
         .background(Color.secondary.opacity(0.06),
                     in: RoundedRectangle(cornerRadius: 9, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous)
@@ -95,7 +93,7 @@ public struct TodayDigestCard: View {
         GeometryReader { geo in
             HStack(spacing: 0) {
                 ForEach(report.segments) { seg in
-                    seg.severity.color
+                    seg.severity.color.opacity(0.78)
                         .frame(width: max(3, geo.size.width * seg.fraction))
                 }
             }
@@ -103,7 +101,7 @@ public struct TodayDigestCard: View {
             .clipShape(Capsule(style: .continuous))
             .overlay(Capsule(style: .continuous).strokeBorder(.white.opacity(0.10), lineWidth: 0.5))
         }
-        .frame(height: 14)
+        .frame(height: 9)
     }
 
     /// Colored dots + band name + share, so the bar reads as data (e.g. a clean
@@ -129,7 +127,7 @@ public struct TodayDigestCard: View {
     }
 
     private var divider: some View {
-        Rectangle().fill(.secondary.opacity(0.18)).frame(width: 1, height: 26)
+        Rectangle().fill(.secondary.opacity(0.18)).frame(width: 1, height: 22)
     }
 
     /// A small pill comparing today's average AQI to yesterday's, when the prior

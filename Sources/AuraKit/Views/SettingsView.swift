@@ -12,6 +12,9 @@ public struct SettingsView: View {
     @AppStorage(AppPresence.dockKey) private var showDockIcon = true
     @AppStorage(AppPresence.menuBarKey) private var showMenuBarIcon = true
     @AppStorage("menuBarIconColored") private var menuBarIconColored = true
+    /// Driven by the real login-item status, not a stored bool, so it reflects
+    /// changes the user makes in System Settings > Login Items.
+    @State private var launchAtLogin = LoginItem.isEnabled
     @State private var showClearConfirm = false
     @State private var selectedPort: String = ""
     @State private var ledIntensity: Double = 0.6
@@ -65,6 +68,8 @@ public struct SettingsView: View {
                 readoutPeriod = config.readoutPeriodMs
             }
             if store.isConnected { store.requestConfig() }
+            // Re-sync in case the user changed it in System Settings > Login Items.
+            launchAtLogin = LoginItem.isEnabled
         }
         .onChange(of: store.deviceConfig?.intensity) { _, new in
             if let new { ledIntensity = new }
@@ -80,6 +85,12 @@ public struct SettingsView: View {
         }
         .onChange(of: showMenuBarIcon) { _, show in
             if !show, !showDockIcon { showDockIcon = true }
+        }
+        .onChange(of: launchAtLogin) { _, want in
+            // Apply the change; if it fails, snap the switch back to reality.
+            if !LoginItem.setEnabled(want) {
+                launchAtLogin = LoginItem.isEnabled
+            }
         }
     }
 
@@ -232,6 +243,10 @@ public struct SettingsView: View {
                 .fixedSize(horizontal: false, vertical: true)
             toggleRow("Color menu bar icon by air quality", isOn: $menuBarIconColored)
             Text("The menu bar cube takes the same green-to-red color the AirCube's LED shows for the live AQI.")
+                .font(.caption).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            toggleRow("Open at login", isOn: $launchAtLogin)
+            Text("Start CubeAura automatically when you log in, so it's already watching the air.")
                 .font(.caption).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
         }

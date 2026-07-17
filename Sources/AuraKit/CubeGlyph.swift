@@ -16,19 +16,49 @@ public enum CubeGlyph {
         return img
     }
 
-    /// Sized for the system menu bar. The glyph asset now has the cube centered
-    /// with equal top/bottom margins, so a plain square image, centered by the
-    /// menu bar, sits perfectly vertically centered. Template so the menu bar
-    /// tints it to match the system appearance.
+    /// The glyph canvas fits just under the ~24pt menu bar height. The asset has
+    /// the cube centered with transparent top/bottom margins, so `menuBarFill`
+    /// scales the cube up within that fixed canvas to trim the margin and let the
+    /// cube read a bit larger, without overflowing the bar.
+    private static let menuBarSize: CGFloat = 23
+    private static let menuBarFill: CGFloat = 1.18
+
+    /// The art rect the cube is drawn into: the canvas enlarged by `menuBarFill`
+    /// (a negative inset), which crops only the transparent margin.
+    private static func menuBarArtRect(_ rect: NSRect) -> NSRect {
+        let inset = rect.width * (1 - menuBarFill) / 2
+        return rect.insetBy(dx: inset, dy: inset)
+    }
+
+    /// Sized for the system menu bar, centered vertically by the bar. Template so
+    /// the menu bar tints it to match the system appearance.
     public static let menuBar: NSImage? = {
-        guard let img = load() else { return nil }
-        img.size = NSSize(width: 23, height: 23)   // sized just under the 24pt menu bar height
+        guard let base = load() else { return nil }
+        let img = NSImage(size: NSSize(width: menuBarSize, height: menuBarSize), flipped: false) { rect in
+            base.draw(in: menuBarArtRect(rect))
+            return true
+        }
+        img.isTemplate = true
         return img
     }()
 
     /// The raw template image for in-app use; size it with `.resizable().frame()`
     /// and tint it with `.foregroundStyle(...)`.
     public static let image: NSImage? = load()
+
+    /// The glyph with its transparent margin trimmed by the same `menuBarFill`
+    /// factor as the menu bar icon, drawn onto a high-res canvas so it stays crisp
+    /// when scaled. Lets an in-app cube read a bit larger within the same frame.
+    public static let tight: NSImage? = {
+        guard let base = load() else { return nil }
+        let px: CGFloat = 128
+        let img = NSImage(size: NSSize(width: px, height: px), flipped: false) { rect in
+            base.draw(in: menuBarArtRect(rect))
+            return true
+        }
+        img.isTemplate = true
+        return img
+    }()
 
     /// The menu bar glyph filled with the live LED ramp color for an AQI.
     /// Non-template on purpose: template images are always tinted by the
@@ -41,25 +71,22 @@ public enum CubeGlyph {
     /// changes keeps the status item stable and clickable.
     @MainActor private static var tintCache: (key: Int, image: NSImage)?
 
+    /// The menu bar glyph filled with a menu-bar-legible variant of the LED color.
+    /// Rendered fully opaque with a mid-deep tone (see `DeviceColor.menuBarColor`)
+    /// so it stays visible on any menu bar. A non-template colored image can't
+    /// auto-invert like a template one, and the bar's true luminance follows the
+    /// wallpaper (not the app appearance), so a bright translucent tint could
+    /// disappear on a light bar even in Dark Mode.
     @MainActor
     public static func menuBarTinted(forAQI aqi: Int) -> NSImage? {
-        let key = min(max(aqi, 0), 200) / 2   // ~1 hue step; imperceptible loss
+        let key = min(max(aqi, 0), 200) / 2               // ~1 hue step; imperceptible loss
         if let cached = tintCache, cached.key == key { return cached.image }
         guard let base = load() else { return nil }
-        base.size = NSSize(width: 23, height: 23)
-        let color = NSColor(DeviceColor.color(forAQI: key * 2))
-        // Two passes: first a fully colored glyph, then that image drawn at a
-        // reduced fraction so the WHOLE glyph is translucent. Tinting with an
-        // alpha color instead lets the dark base art bleed through the tint,
-        // which looks identical to the solid version.
-        let colored = NSImage(size: base.size, flipped: false) { rect in
-            base.draw(in: rect)
+        let color = NSColor(DeviceColor.menuBarColor(forAQI: key * 2))
+        let img = NSImage(size: NSSize(width: menuBarSize, height: menuBarSize), flipped: false) { rect in
+            base.draw(in: menuBarArtRect(rect))
             color.set()
             rect.fill(using: .sourceAtop)
-            return true
-        }
-        let img = NSImage(size: base.size, flipped: false) { rect in
-            colored.draw(in: rect, from: .zero, operation: .sourceOver, fraction: 0.82)
             return true
         }
         img.isTemplate = false
@@ -72,6 +99,18 @@ public enum CubeGlyph {
     @ViewBuilder
     public static func view(size: CGFloat) -> some View {
         if let img = image {
+            Image(nsImage: img).resizable().scaledToFit().frame(width: size, height: size)
+        } else {
+            Image(systemName: "cube.fill").font(.system(size: size))
+        }
+    }
+
+    /// Like `view(size:)` but with the art's transparent margin trimmed, so the
+    /// cube fills more of its frame. Used where the glyph would otherwise read too
+    /// small, e.g. the menu bar dropdown header.
+    @ViewBuilder
+    public static func filledView(size: CGFloat) -> some View {
+        if let img = tight {
             Image(nsImage: img).resizable().scaledToFit().frame(width: size, height: size)
         } else {
             Image(systemName: "cube.fill").font(.system(size: size))

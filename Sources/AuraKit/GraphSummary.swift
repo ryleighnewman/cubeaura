@@ -21,16 +21,27 @@ public enum GraphSummary {
         let pts = metric.fromGasSensor ? scoped.filter { !$0.isWarmingUp } : scoped
         guard pts.count >= 2 else { return nil }
 
-        let display = pts.map { metric.value($0, tempUnit: tempUnit) }
-        let canon = pts.map { metric.value($0, tempUnit: .celsius) }
-        let avg = display.reduce(0, +) / Double(display.count)
-        let canonAvg = canon.reduce(0, +) / Double(canon.count)
-        let lo = display.min() ?? 0, hi = display.max() ?? 0
+        // One pass in reading order (preserving the exact left-to-right sum) for
+        // the display/canonical averages, the display min/max, and the good-band
+        // share, instead of allocating two temporary arrays and scanning ~7 times.
+        var sumDisplay = 0.0, sumCanon = 0.0
+        var lo = Double.greatestFiniteMagnitude, hi = -Double.greatestFiniteMagnitude
+        var goodCount = 0
+        for p in pts {
+            let d = metric.value(p, tempUnit: tempUnit)
+            sumDisplay += d
+            sumCanon += metric.value(p, tempUnit: .celsius)
+            if d < lo { lo = d }
+            if d > hi { hi = d }
+            if metric.severity(p) == .good { goodCount += 1 }
+        }
+        let n = Double(pts.count)
+        let avg = sumDisplay / n
+        let canonAvg = sumCanon / n
         let avgSeverity = AirQuality.classify(metric, canonAvg)
 
         // Share of readings that sit in the healthy (good) band.
-        let goodCount = pts.filter { metric.severity($0) == .good }.count
-        let goodPct = Int((Double(goodCount) / Double(pts.count) * 100).rounded())
+        let goodPct = Int((Double(goodCount) / n * 100).rounded())
 
         // The reading that mattered most: the worst moment by severity, breaking
         // ties toward the more extreme value.

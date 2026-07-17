@@ -1,5 +1,28 @@
 import SwiftUI
 
+/// Memoizes each metric's downsampled sparkline series. The series is a pure
+/// function of (metric, unit, history), but the dashboard re-runs every tile's
+/// body far more often than the history changes (chart hovers, drag gestures,
+/// window resizes, a sibling tile's state). The full O(history) downsample only
+/// needs to run when the history's tail id or count changes, so cache one series
+/// per metric and reuse it across the other re-renders. Main-actor only, matching
+/// where View bodies run.
+@MainActor
+private enum SparklineCache {
+    private struct Key: Hashable { let unit: TemperatureUnit; let lastID: UUID?; let count: Int }
+    private static var store: [Metric: (key: Key, series: [Double])] = [:]
+
+    static func series(for metric: Metric, history: [Reading], tempUnit: TemperatureUnit) -> [Double] {
+        let key = Key(unit: tempUnit, lastID: history.last?.id, count: history.count)
+        if let hit = store[metric], hit.key == key { return hit.series }
+        let series = metric.series(
+            AuraChart.stableDownsample(history, to: 160) { metric.value($0, tempUnit: tempUnit) },
+            tempUnit: tempUnit)
+        store[metric] = (key, series)
+        return series
+    }
+}
+
 /// A restrained, Weather-style detail tile: identity-tinted label, a neutral
 /// value, the status word in its severity color, the recent trend, and an
 /// inline sparkline. Gas metrics show an honest warm-up state instead of
@@ -25,9 +48,8 @@ public struct MetricTile: View {
         // points, so mapping the full (up to 20k) history every update is wasted
         // main-thread work that starves animations. Time-bucketed sampling keeps
         // the drawn points stable as readings stream (no per-second rewriggle).
-        let series = metric.series(
-            AuraChart.stableDownsample(history, to: 160) { metric.value($0, tempUnit: tempUnit) },
-            tempUnit: tempUnit)
+        // Memoized so repeated body passes without new readings reuse the result.
+        let series = SparklineCache.series(for: metric, history: history, tempUnit: tempUnit)
         GlassCard {
             VStack(alignment: .leading, spacing: Space.s) {
                 HStack(spacing: 5) {
@@ -69,6 +91,7 @@ public struct MetricTile: View {
                 }
 
                 if series.count >= 2 {
+                    Spacer(minLength: 0)
                     Group {
                         if warming {
                             Sparkline(values: series, color: .secondary)
@@ -80,7 +103,7 @@ public struct MetricTile: View {
                     .opacity(warming ? 0.4 : 1)
                 }
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
         .contentShape(Rectangle())
     }

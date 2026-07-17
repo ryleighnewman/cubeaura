@@ -63,7 +63,7 @@ public enum Metric: String, CaseIterable, Identifiable, Sendable, Codable {
         case .dewPoint: "drop.fill"
         case .aqi: "gauge.open.with.lines.needle.33percent"
         case .aqiUBA: "leaf.fill"
-        case .aqiS: "gauge.open.with.lines.needle.67percent"
+        case .aqiS: "gauge.medium"
         }
     }
 
@@ -236,9 +236,17 @@ public enum Metric: String, CaseIterable, Identifiable, Sendable, Codable {
     public static func summaryStats(_ series: [Double]) -> (min: Double, mean: Double, std: Double, max: Double, n: Int) {
         let n = series.count
         guard n > 0 else { return (0, 0, 0, 0, 0) }
-        let mean = series.reduce(0, +) / Double(n)
+        // Sum (in array order, so the mean is bit-for-bit identical) plus min/max
+        // in a single pass; std still needs its own pass once the mean is known.
+        var sum = 0.0, lo = series[0], hi = series[0]
+        for v in series {
+            sum += v
+            if v < lo { lo = v }
+            if v > hi { hi = v }
+        }
+        let mean = sum / Double(n)
         let std = (series.reduce(0) { $0 + ($1 - mean) * ($1 - mean) } / Double(n)).squareRoot()
-        return (series.min() ?? 0, mean, std, series.max() ?? 0, n)
+        return (lo, mean, std, hi, n)
     }
 }
 

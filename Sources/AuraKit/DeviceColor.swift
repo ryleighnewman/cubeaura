@@ -22,6 +22,15 @@ public enum DeviceColor {
         Color(hue: hue(forAQI: aqi), saturation: 0.95, brightness: 0.92)
     }
 
+    /// A menu-bar-legible variant of the LED color. The menu bar's real luminance
+    /// isn't knowable (it follows the wallpaper, not the app's light/dark setting),
+    /// so a bright translucent tint can vanish on a light bar even in Dark Mode.
+    /// This returns a rich, fully saturated, mid-deep tone that keeps the exact hue
+    /// while contrasting against any bar from black to near-white.
+    public static func menuBarColor(forAQI aqi: Int) -> Color {
+        Color(hue: hue(forAQI: aqi), saturation: 1.0, brightness: 0.66)
+    }
+
     public static func color(for reading: Reading) -> Color {
         color(forAQI: reading.aqi)
     }

@@ -39,6 +39,9 @@ public struct AuraChart: View {
     /// Where the user has dragged the stats popup (committed offset + live drag).
     @State private var panelOffset: CGSize = .zero
     @GestureState private var panelDrag: CGSize = .zero
+    /// Zoom pill drag offset, so the controls can be pulled out of the way.
+    @State private var pillOffset: CGSize = .zero
+    @GestureState private var pillDrag: CGSize = .zero
     /// User preference: severity-colored graphs (default) or each metric's own
     /// flat color for people who find the ramps busy.
     @AppStorage("severityColoredCharts") private var severityColored = true
@@ -136,29 +139,36 @@ public struct AuraChart: View {
     /// jitter the scale, then snapped to a nice grid by `stableDomain`.
     private func valueDomain(for source: [Reading]) -> ClosedRange<Double> {
         if let y = opts.yDomain { return y }
-        let vals = source.map { metric.value($0, tempUnit: tempUnit) }
-        return SeverityRamp.stableDomain(vals.min() ?? 0, vals.max() ?? 1, floor: metric.valueFloor)
+        // One pass for min/max instead of a temporary [Double] plus two scans.
+        guard !source.isEmpty else { return SeverityRamp.stableDomain(0, 1, floor: metric.valueFloor) }
+        var lo = Double.greatestFiniteMagnitude, hi = -Double.greatestFiniteMagnitude
+        for r in source {
+            let v = metric.value(r, tempUnit: tempUnit)
+            if v < lo { lo = v }
+            if v > hi { hi = v }
+        }
+        return SeverityRamp.stableDomain(lo, hi, floor: metric.valueFloor)
     }
 
     @ViewBuilder
     private func chart(data: [Reading], dom: ClosedRange<Date>, yDom: ClosedRange<Double>) -> some View {
-        // Raw range of the drawn points, used only to scale an optional secondary
-        // metric onto the primary axis for shape comparison.
-        let pVals = data.map { metric.value($0, tempUnit: tempUnit) }
-        let pLo = pVals.min() ?? 0, pHi = pVals.max() ?? 1
+        // Point-independent styles: build the severity gradients once instead of
+        // rebuilding them for every point inside the ForEach below.
+        let area = areaStyle(in: yDom)
+        let line = lineStyle(in: yDom)
 
         Chart {
             ForEach(Array(data.enumerated()), id: \.offset) { _, r in
                 AreaMark(x: .value("Time", r.receivedAt),
                          y: .value(metric.name, metric.value(r, tempUnit: tempUnit)))
                     .interpolationMethod(.monotone)
-                    .foregroundStyle(areaStyle(in: yDom))
+                    .foregroundStyle(area)
                 LineMark(x: .value("Time", r.receivedAt),
                          y: .value(metric.name, metric.value(r, tempUnit: tempUnit)),
                          series: .value("Series", "Main"))
                     .interpolationMethod(.monotone)
                     .lineStyle(StrokeStyle(lineWidth: 3, lineCap: .round))
-                    .foregroundStyle(lineStyle(in: yDom))
+                    .foregroundStyle(line)
             }
 
             ForEach(metric.thresholds(tempUnit: tempUnit)) { th in
@@ -182,6 +192,10 @@ public struct AuraChart: View {
             if let sec = opts.secondaryMetric {
                 let sVals = data.map { sec.value($0, tempUnit: tempUnit) }
                 let sLo = sVals.min() ?? 0, sHi = sVals.max() ?? 1
+                // The primary range is only needed here (to map the secondary
+                // onto the primary axis), so it isn't computed in the common case.
+                let pVals = data.map { metric.value($0, tempUnit: tempUnit) }
+                let pLo = pVals.min() ?? 0, pHi = pVals.max() ?? 1
                 ForEach(Array(data.enumerated()), id: \.offset) { _, r in
                     LineMark(x: .value("Time", r.receivedAt),
                              y: .value("Scaled", scale(sec.value(r, tempUnit: tempUnit), sLo, sHi, pLo, pHi)),
@@ -210,7 +224,7 @@ public struct AuraChart: View {
                     PointMark(x: .value("Time", a.date), y: .value(metric.name, v))
                         .symbolSize(70).foregroundStyle(.pink)
                         .annotation(position: annotationSide(for: v, in: yDom), spacing: 4,
-                                    overflowResolution: .init(x: .fit(to: .chart), y: .fit(to: .chart))) {
+                                    overflowResolution: .init(x: .fit(to: .plot), y: .fit(to: .plot))) {
                             Text(a.label).font(.caption2.weight(.medium))
                                 .padding(.horizontal, 5).padding(.vertical, 2)
                                 .background(.pink.opacity(0.85), in: Capsule())
@@ -228,8 +242,12 @@ public struct AuraChart: View {
                 PointMark(x: .value("Time", pt.receivedAt),
                           y: .value(metric.name, hv))
                     .foregroundStyle(metric.severity(pt).color).symbolSize(90)
+                    // Fit to the PLOT, not the chart: the plot is clipped
+                    // (`.chartPlotStyle { $0.clipped() }`), so a callout allowed to
+                    // spill into the axis margin gets cut off at the plot's border.
+                    // Keeping it inside the plot lets it float over the graph intact.
                     .annotation(position: annotationSide(for: hv, in: yDom), spacing: 6,
-                                overflowResolution: .init(x: .fit(to: .chart), y: .fit(to: .chart))) {
+                                overflowResolution: .init(x: .fit(to: .plot), y: .fit(to: .plot))) {
                         callout(pt)
                     }
             }
@@ -388,7 +406,14 @@ public struct AuraChart: View {
     }
 
     private func stepZoom(_ factor: Double) {
-        let z = ChartWindow.zoomed(effectiveDomain, factor: factor, anchorFraction: 0.5, within: fullSpan)
+        var z = ChartWindow.zoomed(effectiveDomain, factor: factor, anchorFraction: 0.5, within: fullSpan)
+        // Zooming out: once the next step covers most of the data, jump straight
+        // to the full span. Without this the last several clicks each grow the
+        // window by slivers, which reads as the button not working.
+        if factor > 1 {
+            let total = fullSpan.upperBound.timeIntervalSince(fullSpan.lowerBound)
+            if z.upperBound.timeIntervalSince(z.lowerBound) > total * 0.7 { z = fullSpan }
+        }
         withAnimation(.smooth(duration: 0.25)) {
             visBinding.wrappedValue = collapsesToNil(z) ? nil : z
         }
@@ -397,14 +422,23 @@ public struct AuraChart: View {
     /// Compact in-graph zoom control: scroll or pinch the graph directly, or use
     /// these. Replaces the old full-width zoom and pan sliders.
     @ViewBuilder private var zoomControls: some View {
+        let atFull = isApproximatelyFull(effectiveDomain)
         HStack(spacing: 7) {
-            Button { stepZoom(1.6) } label: { Image(systemName: "minus") }
-                .help("Zoom out")
+            Button { stepZoom(2.0) } label: {
+                Image(systemName: "minus").frame(width: 18, height: 16).contentShape(Rectangle())
+            }
+                .help(atFull ? "Showing all data" : "Zoom out")
                 .accessibilityLabel("Zoom out")
+                // At the full span there is nothing left to zoom out to; dim the
+                // button so it can't read as broken.
+                .disabled(atFull)
+                .opacity(atFull ? 0.35 : 1)
             Text(windowLabel)
                 .font(.caption2.monospacedDigit()).foregroundStyle(.secondary)
                 .frame(minWidth: 34)
-            Button { stepZoom(0.625) } label: { Image(systemName: "plus") }
+            Button { stepZoom(0.625) } label: {
+                Image(systemName: "plus").frame(width: 18, height: 16).contentShape(Rectangle())
+            }
                 .help("Zoom in")
                 .accessibilityLabel("Zoom in")
             Divider().frame(height: 11)
@@ -420,6 +454,20 @@ public struct AuraChart: View {
         .padding(.horizontal, 9).padding(.vertical, 5)
         .auraGlassSurface(in: Capsule())
         .overlay(Capsule().strokeBorder(.white.opacity(0.08), lineWidth: 0.5))
+        .contentShape(Capsule())
+        // Draggable, like the stats popup: grab the pill and move it.
+        .offset(x: pillOffset.width + pillDrag.width,
+                y: pillOffset.height + pillDrag.height)
+        .gesture(
+            DragGesture(minimumDistance: 3)
+                .updating($pillDrag) { v, state, _ in state = v.translation }
+                .onEnded {
+                    pillOffset.width += $0.translation.width
+                    pillOffset.height += $0.translation.height
+                }
+        )
+        .zIndex(10)
+        .help("Drag to move")
         // Extra inset so the pill isn't jammed into the chart's top-right corner.
         .padding(.top, 12).padding(.trailing, 12)
     }

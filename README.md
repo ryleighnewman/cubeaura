@@ -23,6 +23,7 @@ Plug the AirCube in over USB and CubeAura reads everything it reports: temperatu
 <img src="docs/screenshots/CubeAura-2.png" width="49%"> <img src="docs/screenshots/CubeAura-3.png" width="49%">
 <img src="docs/screenshots/CubeAura-4.png" width="49%"> <img src="docs/screenshots/CubeAura-5.png" width="49%">
 <img src="docs/screenshots/CubeAura-6.png" width="49%"> <img src="docs/screenshots/CubeAura-7.png" width="49%">
+<img src="docs/screenshots/CubeAura-8.png" width="49%">
 
 ## Building
 

@@ -30,7 +30,7 @@ public struct MenuBarView: View {
 
     private var header: some View {
         HStack(spacing: 8) {
-            CubeGlyph.view(size: 24)
+            CubeGlyph.filledView(size: 26)
                 .foregroundStyle(Color.accentColor.opacity(0.85))
                 .accessibilityHidden(true)
             Text("CubeAura").font(.headline)
@@ -255,7 +255,7 @@ public struct MenuBarLabel: View {
         if let r = store.latest, !r.isWarmingUp {
             if colored, let tinted = CubeGlyph.menuBarTinted(forAQI: r.aqi) {
                 Label {
-                    Text("\(r.aqi)").foregroundStyle(DeviceColor.color(forAQI: r.aqi).soft)
+                    Text("\(r.aqi)").foregroundStyle(DeviceColor.menuBarColor(forAQI: r.aqi))
                 } icon: {
                     Image(nsImage: tinted)
                 }

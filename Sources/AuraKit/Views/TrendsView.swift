@@ -2,6 +2,43 @@ import SwiftUI
 import AppKit
 import UniformTypeIdentifiers
 
+/// Memoizes the Data pane's summary stats and narrative. Both are pure functions
+/// of the metric, unit, and history (the narrative also of the visible range),
+/// but the pane re-runs its body on every pan/hover frame while the history is
+/// unchanged. A single-entry cache (one metric shown at a time) keeps those
+/// frames from re-walking all of history. Main-actor only, like View bodies.
+@MainActor
+private enum TrendsCache {
+    private struct StatsKey: Hashable { let metric: Metric; let unit: TemperatureUnit; let lastID: UUID?; let count: Int }
+    private static var statsEntry: (key: StatsKey, value: (min: Double, mean: Double, std: Double, max: Double, n: Int))?
+
+    static func stats(metric: Metric, history: [Reading], tempUnit: TemperatureUnit)
+        -> (min: Double, mean: Double, std: Double, max: Double, n: Int) {
+        let key = StatsKey(metric: metric, unit: tempUnit, lastID: history.last?.id, count: history.count)
+        if let e = statsEntry, e.key == key { return e.value }
+        // Gas metrics drop warm-up boot readings so the stats match the narrative.
+        let base = metric.fromGasSensor ? history.filter { !$0.isWarmingUp } : history
+        let value = Metric.summaryStats(metric.series(base, tempUnit: tempUnit))
+        statsEntry = (key, value)
+        return value
+    }
+
+    private struct NarrativeKey: Hashable {
+        let metric: Metric; let unit: TemperatureUnit; let lastID: UUID?; let count: Int; let range: ClosedRange<Date>?
+    }
+    private static var narrativeEntry: (key: NarrativeKey, value: MetricNarrative?)?
+
+    static func narrative(metric: Metric, history: [Reading], tempUnit: TemperatureUnit,
+                          range: ClosedRange<Date>?) -> MetricNarrative? {
+        let key = NarrativeKey(metric: metric, unit: tempUnit, lastID: history.last?.id,
+                               count: history.count, range: range)
+        if let e = narrativeEntry, e.key == key { return e.value }
+        let value = GraphSummary.narrative(for: metric, readings: history, tempUnit: tempUnit, range: range)
+        narrativeEntry = (key, value)
+        return value
+    }
+}
+
 /// The Data view: tap a metric chip to switch, read the graph with axis labels
 /// and a color key, choose a time window below the graph, and export the data as
 /// a spreadsheet or the graph as an image.
@@ -160,14 +197,16 @@ public struct TrendsView: View {
                               selection: $selection, options: analysisOptions)
                         .id(selected)
 
-                    if let narrative = GraphSummary.narrative(for: selected, readings: store.history,
-                                                              tempUnit: tempUnit, range: visibleDomain) {
+                    if let narrative = TrendsCache.narrative(metric: selected, history: store.history,
+                                                             tempUnit: tempUnit, range: visibleDomain) {
                         GraphSummaryView(narrative)
                     }
 
-                    ChartGestureHint()
+                    colorKey
+                    statRow
 
-                    // Jump to a specific date/time interval.
+                    // Controls live UNDER the graph, collapsed by default so they
+                    // take almost no space until opened.
                     DisclosureGroup {
                         HStack(spacing: 8) {
                             DatePicker("", selection: $goFrom).labelsHidden()
@@ -175,7 +214,7 @@ public struct TrendsView: View {
                             DatePicker("", selection: $goTo).labelsHidden()
                             Spacer()
                             Button("Show") { if goTo > goFrom { zoomTo(goFrom...goTo) } }
-                                .auraGlassButton()
+                                .auraGlassButton().controlSize(.small)
                                 .disabled(goTo <= goFrom)
                         }
                         .padding(.top, 6)
@@ -186,10 +225,9 @@ public struct TrendsView: View {
 
                     analysisTools
 
-                    colorKey
-                    statRow
+                    ChartGestureHint()
 
-                    // Two separate export buttons, bottom-right of the graph.
+                    // Export buttons, bottom-right of the graph.
                     let visible = rangeReadings
                     HStack(spacing: 8) {
                         Spacer()
@@ -211,6 +249,8 @@ public struct TrendsView: View {
         }
     }
 
+    /// Smoothing, linear fit, comparison, y-axis, and markers, tucked into a
+    /// disclosure under the graph so they take one line until opened.
     private var analysisTools: some View {
         DisclosureGroup {
             VStack(alignment: .leading, spacing: 8) {
@@ -265,16 +305,28 @@ public struct TrendsView: View {
     }
 
     private var statRow: some View {
-        // Exclude warm-up boot readings for gas metrics so the stats match the
-        // narrative shown beside them (which already suppresses warm-up).
-        let base = selected.fromGasSensor ? store.history.filter { !$0.isWarmingUp } : store.history
-        let s = Metric.summaryStats(selected.series(base, tempUnit: tempUnit))
-        return HStack(spacing: 0) {
-            StatPill("min", selected.format(s.min))
-            StatPill("x̄", selected.format(s.mean))
-            StatPill("σ", selected.format(s.std))
-            StatPill("max", selected.format(s.max))
-            StatPill("n", "\(s.n)")
+        // Memoized: warm-up boot readings are excluded for gas metrics so the
+        // stats match the narrative shown beside them (which also suppresses them).
+        let s = TrendsCache.stats(metric: selected, history: store.history, tempUnit: tempUnit)
+        // Clustered into one compact pill (hugs left) instead of five cells
+        // stretched across the full width.
+        return HStack(spacing: 16) {
+            statChip("min", selected.format(s.min))
+            statChip("x̄", selected.format(s.mean))
+            statChip("σ", selected.format(s.std))
+            statChip("max", selected.format(s.max))
+            statChip("n", "\(s.n)")
+        }
+        .padding(.horizontal, 12).padding(.vertical, 6)
+        .background(Color.secondary.opacity(0.06), in: Capsule())
+        .overlay(Capsule().stroke(Color.secondary.opacity(0.12), lineWidth: 0.5))
+        .fixedSize()
+    }
+
+    private func statChip(_ label: String, _ value: String) -> some View {
+        HStack(spacing: 4) {
+            Text(label).font(.caption2).foregroundStyle(.tertiary)
+            Text(value).font(.caption.weight(.semibold).monospacedDigit())
         }
     }
 

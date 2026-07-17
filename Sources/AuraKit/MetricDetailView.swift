@@ -193,11 +193,17 @@ public struct MetricDetailView: View {
     }
 
     private var deviceExtent: (min: Double, max: Double)? {
-        let slots = store.deviceHistory.compactMap { $0.band(for: metric) }
-        guard !slots.isEmpty else { return nil }
-        let mn = slots.map { convDevice($0.min) }.min() ?? 0
-        let mx = slots.map { convDevice($0.max) }.max() ?? 0
-        return (mn, mx)
+        // One pass: no intermediate band array and no separate min/max scans.
+        var mn = Double.greatestFiniteMagnitude, mx = -Double.greatestFiniteMagnitude
+        var found = false
+        for slot in store.deviceHistory {
+            guard let b = slot.band(for: metric) else { continue }
+            found = true
+            let lo = convDevice(b.min), hi = convDevice(b.max)
+            if lo < mn { mn = lo }
+            if hi > mx { mx = hi }
+        }
+        return found ? (mn, mx) : nil
     }
 
     private func convDevice(_ celsius: Double) -> Double {

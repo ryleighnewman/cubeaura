@@ -26,15 +26,20 @@ public struct LiveBadge: View {
     }
 
     public var body: some View {
-        // A periodic clock (not an animation) so the warning appears when the
-        // stream stalls. Nothing is shown while data is live.
-        TimelineView(.periodic(from: .now, by: 2)) { context in
-            let age = context.date.timeIntervalSince(lastReceived)
-            if Self.isStale(age: age, cadenceMs: cadenceMs) {
-                Text("no data · \(Self.ageLabel(age))")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-                    .monospacedDigit()
+        // Frozen for screenshots: never surface the staleness note.
+        if ScreenshotMode.isOn {
+            EmptyView()
+        } else {
+            // A periodic clock (not an animation) so the warning appears when the
+            // stream stalls. Nothing is shown while data is live.
+            TimelineView(.periodic(from: .now, by: 2)) { context in
+                let age = context.date.timeIntervalSince(lastReceived)
+                if Self.isStale(age: age, cadenceMs: cadenceMs) {
+                    Text("no data · \(Self.ageLabel(age))")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .monospacedDigit()
+                }
             }
         }
     }

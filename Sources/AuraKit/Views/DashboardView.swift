@@ -17,6 +17,14 @@ public struct DashboardView: View {
     @State private var heroZoom: ClosedRange<Date>?
     @AppStorage("severityColoredCharts") private var severityColored = true
 
+    /// Measured natural height of the UBA/AQI-S tiles; Today adopts it so the
+    /// row is flush without changing the tiles themselves.
+    @State private var indexRowHeight: CGFloat = 0
+    /// Measured height of the main column (Today row + metric grid) so the right
+    /// rail can stretch to match it and its bottom lines up with the grid's,
+    /// regardless of whether the grid wraps to two or three across.
+    @State private var mainColumnHeight: CGFloat = 0
+
     public init() {}
 
     public var body: some View {
@@ -38,37 +46,55 @@ public struct DashboardView: View {
         LazyVStack(alignment: .leading, spacing: Card.gap) {
             hero(latest)
 
-            // Under the hero: Today first (now carrying the comfort readout),
-            // then History and the rest, with the Session/device card holding
-            // the right rail on wide windows. Narrow windows stack everything.
-            ViewThatFits(in: .horizontal) {
-                HStack(alignment: .top, spacing: Card.gap) {
-                    VStack(alignment: .leading, spacing: Card.gap) {
-                        mainColumn(latest)
-                    }
-                    deviceSessionCard(latest, fillHeight: true)
-                        .frame(width: 300)
-                }
-                .frame(minWidth: 880)
-
+            // Fixed composition: main column plus the 300pt right rail
+            // (History over Session). The layout never restacks; it scales,
+            // which the window's minimum width keeps safe.
+            HStack(alignment: .top, spacing: Card.gap) {
                 VStack(alignment: .leading, spacing: Card.gap) {
                     mainColumn(latest)
-                    deviceSessionCard(latest)
                 }
+                .background(GeometryReader { geo in
+                    Color.clear
+                        .onAppear { mainColumnHeight = geo.size.height }
+                        .onChange(of: geo.size.height) { _, h in mainColumnHeight = h }
+                })
+                railCard(latest)
+                    .frame(width: 300)
+                    // Pin the rail to the main column's exact height so its bottom
+                    // always lines up with the grid's, in any wrap layout, and it
+                    // can't grow taller as history accumulates (the history list
+                    // scrolls inside the leftover space instead).
+                    .frame(height: mainColumnHeight > 0 ? mainColumnHeight : nil)
             }
         }
         .padding(Card.paneInset)
     }
 
-    /// Everything below the hero except the Session rail: Today, History, the
-    /// alternative AQI scales, and the metric tiles.
+    /// The main column below the hero: Today, the alternative AQI scales, and
+    /// the metric tiles. History lives in the right rail, grouped over Session.
     @ViewBuilder
     private func mainColumn(_ latest: Reading) -> some View {
-        if let report = DailyReport.today(from: store.history) {
-            TodayDigestCard(report: report, latest: latest, tempUnit: tempUnit)
+        // Today (compacted) takes half the row; UBA and AQI-S fill the other
+        // half at the row's height, so the band lines up flush.
+        HStack(alignment: .top, spacing: Card.gap) {
+            if let report = store.todayReport {
+                TodayDigestCard(report: report, latest: latest, tempUnit: tempUnit)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: indexRowHeight > 0 ? indexRowHeight : nil)
+            }
+            HStack(alignment: .top, spacing: Card.gap) {
+                metricTileCell(.aqiUBA, reading: latest)
+                    .fixedSize(horizontal: false, vertical: true)
+                metricTileCell(.aqiS, reading: latest)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .frame(maxWidth: .infinity)
+            .background(GeometryReader { geo in
+                Color.clear
+                    .onAppear { indexRowHeight = geo.size.height }
+                    .onChange(of: geo.size.height) { _, h in indexRowHeight = h }
+            })
         }
-        historyFeed
-        indicesStrip(latest)
         metricGrid(Metric.primary, reading: latest)
     }
 
@@ -88,17 +114,10 @@ public struct DashboardView: View {
                               cadenceMs: store.deviceConfig?.readoutPeriodMs)
                 }
 
-                ViewThatFits(in: .horizontal) {
-                    HStack(alignment: .top, spacing: 24) {
-                        heroDetails(latest, color: v.color, label: v.label, warming: warming)
-                        Spacer(minLength: 0)
-                        heroCube(latest, color: v.color, warming: warming)
-                    }
-                    VStack(spacing: Space.m) {
-                        heroCube(latest, color: v.color, warming: warming)
-                        heroDetails(latest, color: v.color, label: v.label, warming: warming)
-                    }
-                    .frame(maxWidth: .infinity)
+                HStack(alignment: .top, spacing: 24) {
+                    heroDetails(latest, color: v.color, label: v.label, warming: warming)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    heroCube(latest, color: v.color, warming: warming)
                 }
 
                 // The AQI timeline lives inside the Air Quality card now.
@@ -116,7 +135,7 @@ public struct DashboardView: View {
         VStack(spacing: 12) {
             heroOrb(latest, color: color, warming: warming)
             LEDScaleBar(aqi: latest.aqi, showMarker: !warming)
-                .frame(width: 220)
+                .frame(width: 200)
         }
     }
 
@@ -217,7 +236,7 @@ public struct DashboardView: View {
         AuraOrb(color: color,
                 display: warming ? "--" : "\(latest.aqi)",
                 caption: warming ? AQIVerdict.warmingLabel.lowercased() : "aqi",
-                size: 120)
+                size: 104)
     }
 
     // MARK: - Metric grids
@@ -229,120 +248,45 @@ public struct DashboardView: View {
             spacing: 14
         ) {
             ForEach(metrics) { metric in
-                ZStack(alignment: .topTrailing) {
-                    Button {
-                        sheetMetric = metric
-                    } label: {
-                        MetricTile(
-                            metric: metric,
-                            reading: reading,
-                            history: store.history,
-                            tempUnit: tempUnit
-                        )
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(Text("\(metric.name), \(metric.formatted(reading, tempUnit: tempUnit)) \(metric.unit(tempUnit))"))
-                    .accessibilityHint(Text("Show details"))
-                    .contextMenu {
-                        Button { sheetMetric = metric } label: { Label("Show Details", systemImage: "rectangle.expand.vertical") }
-                        Button { openWindow(value: metric) } label: { Label("Pop Out to Window", systemImage: "macwindow.badge.plus") }
-                    }
-
-                    // Inline "what is this?" affordance, layered above the tile so
-                    // tapping it opens the explanation while the rest of the tile
-                    // still drills into the detail sheet.
-                    InfoButton(metric: metric, tempUnit: tempUnit)
-                        .padding(14)
-                }
+                metricTileCell(metric, reading: reading)
             }
         }
     }
 
-    // MARK: - Indices strip
-
-    /// The alternative air-quality scales (UBA and AQI-S) as two side-by-side
-    /// tiles. The canonical AQI is the hero above, so it isn't repeated here.
+    /// One standard tappable metric tile (the grid uses this for every cell;
+    /// standalone placements reuse it so every tile behaves identically).
     @ViewBuilder
-    private func indicesStrip(_ latest: Reading) -> some View {
-        let scales = Metric.indices.filter { $0 != .aqi }
-        HStack(alignment: .top, spacing: Card.gap) {
-            ForEach(scales) { metric in
-                indexTile(metric, latest: latest)
-            }
-        }
+    private func metricTileCell(_ metric: Metric, reading: Reading) -> some View {
+        tileContent(metric, reading: reading)
     }
 
-    /// One alternative-scale tile. It uses the same `Button { GlassCard }`
-    /// structure as the metric tiles so its glass reads identically: a bare
-    /// GlassCard renders flatter and lighter than glass wrapped in a control,
-    /// which is why the old single-card strip looked washed out next to them.
     @ViewBuilder
-    private func indexTile(_ metric: Metric, latest: Reading) -> some View {
-        let warming = latest.isWarmingUp
-        let severity = metric.severity(latest)
-        // The info button is layered ABOVE the tile (not inside its label): a
-        // Button nested in another plain Button's label never gets its own tap on
-        // macOS, so the explanation popover was unreachable.
+    private func tileContent(_ metric: Metric, reading: Reading) -> some View {
         ZStack(alignment: .topTrailing) {
             Button {
                 sheetMetric = metric
             } label: {
-                GlassCard {
-                    VStack(alignment: .leading, spacing: 8) {
-                        HStack(spacing: 5) {
-                            Image(systemName: metric.symbol)
-                                .font(.caption2.weight(.medium))
-                                .foregroundStyle(.secondary)
-                            Text(metric.name.uppercased())
-                                .font(.caption2.weight(.medium))
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
-                        }
-                        // Verdict word on the left, the gauge across the middle,
-                        // and the value on the right, so the number sits beside
-                        // the bar instead of stacked above it.
-                        HStack(spacing: 8) {
-                            Text(warming ? AQIVerdict.warmingLabel : severity.label)
-                                .font(.caption2.weight(.medium))
-                                .foregroundStyle((warming ? Color.orange : severity.color).soft)
-                                .lineLimit(1).fixedSize()
-                            indexGauge(metric, latest: latest, severity: severity, warming: warming)
-                            Text(warming ? "--" : metric.formatted(latest, tempUnit: tempUnit))
-                                .font(.callout.weight(.semibold)).monospacedDigit()
-                                .fixedSize()
-                        }
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                }
-                .contentShape(Rectangle())
+                MetricTile(
+                    metric: metric,
+                    reading: reading,
+                    history: store.history,
+                    tempUnit: tempUnit
+                )
             }
             .buttonStyle(.plain)
-            .focusEffectDisabled()
-            .accessibilityLabel(Text("\(metric.name), \(metric.formatted(latest, tempUnit: tempUnit))"))
+            .accessibilityLabel(Text("\(metric.name), \(metric.formatted(reading, tempUnit: tempUnit)) \(metric.unit(tempUnit))"))
             .accessibilityHint(Text("Show details"))
+            .contextMenu {
+                Button { sheetMetric = metric } label: { Label("Show Details", systemImage: "rectangle.expand.vertical") }
+                Button { openWindow(value: metric) } label: { Label("Pop Out to Window", systemImage: "macwindow.badge.plus") }
+            }
 
+            // Inline "what is this?" affordance, layered above the tile so
+            // tapping it opens the explanation while the rest of the tile
+            // still drills into the detail sheet.
             InfoButton(metric: metric, tempUnit: tempUnit)
                 .padding(14)
         }
-    }
-
-    @ViewBuilder
-    private func indexGauge(_ metric: Metric, latest: Reading, severity: Severity, warming: Bool) -> some View {
-        let range = metric.gaugeRange
-        let span = range.upperBound - range.lowerBound
-        let fraction = span > 0
-            ? min(max((metric.value(latest) - range.lowerBound) / span, 0), 1)
-            : 0
-        GeometryReader { geo in
-            ZStack(alignment: .leading) {
-                Capsule().fill(.secondary.opacity(0.18))
-                Capsule()
-                    .fill(warming ? Color.secondary : severity.color)
-                    .frame(width: max(6, geo.size.width * fraction))
-            }
-        }
-        .frame(height: 4)
-        .opacity(warming ? 0.4 : 1)
     }
 
     // MARK: - Session & device
@@ -364,51 +308,50 @@ public struct DashboardView: View {
     /// compact 2-up grid up top; the device's 7-day history preview sits below a
     /// divider (auto-loaded, so it fills itself in).
     @ViewBuilder
-    private func deviceSessionCard(_ latest: Reading, fillHeight: Bool = false) -> some View {
-        GlassCard {
-            VStack(alignment: .leading, spacing: 12) {
-                Label("Session", systemImage: "clock").font(.headline)
-                Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 9) {
-                    GridRow {
-                        sessionStat("Readings", Fmt.int(store.totalReadings))
-                        sessionStat("Duration", sessionDuration)
-                    }
-                    GridRow {
-                        sessionStat("Uptime", Fmt.uptime(latest.deviceUptimeMs))
-                        sessionStat("Cadence", cadenceLabel)
-                            .help("How often the cube reports a reading")
-                    }
-                }
+    /// Session stats + the device's 7-day storage preview (one rail section).
+    /// Session at a glance: all four figures on a single row so the footer stays
+    /// short and the rail matches the grid height.
+    private func sessionLine(_ latest: Reading) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Label("Session", systemImage: "clock").font(.headline)
+            HStack(alignment: .top, spacing: 8) {
+                sessionStat("Readings", Fmt.int(store.totalReadings))
+                sessionStat("Duration", sessionDuration)
+                sessionStat("Uptime", Fmt.uptime(latest.deviceUptimeMs))
+                sessionStat("Cadence", cadenceLabel)
+                    .help("How often the cube reports a reading")
+            }
+        }
+    }
 
-                Divider().overlay(Color.secondary.opacity(0.18))
-
-                HStack(spacing: Space.s) {
-                    Label("On-Device Storage", systemImage: "internaldrive")
-                        .font(.subheadline.weight(.semibold))
-                    Spacer(minLength: 0)
-                    if !store.deviceHistory.isEmpty {
-                        JumpButton(help: "Open Device History") {
-                            NotificationCenter.default.post(name: .auraSelectPane,
-                                                            object: AuraPane.deviceHistory.rawValue)
-                        }
-                    }
-                }
+    private var onDeviceSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: Space.s) {
+                Label("On-Device Storage", systemImage: "internaldrive")
+                    .font(.subheadline.weight(.semibold))
+                Spacer(minLength: 0)
                 if !store.deviceHistory.isEmpty {
-                    deviceMiniChart
-                } else if store.historyLoading {
-                    HStack(spacing: 8) {
-                        ProgressView().controlSize(.small)
-                        Text("Loading the cube's 7-day history…")
-                            .font(.caption).foregroundStyle(.secondary)
+                    JumpButton(help: "Open Device History") {
+                        NotificationCenter.default.post(name: .auraSelectPane,
+                                                        object: AuraPane.deviceHistory.rawValue)
                     }
-                } else {
-                    Text("The cube stores 7 days of min/avg/max on its flash.")
-                        .font(.caption).foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
-            .frame(maxWidth: .infinity, maxHeight: fillHeight ? .infinity : nil, alignment: .topLeading)
+            if !store.deviceHistory.isEmpty {
+                deviceMiniChart
+            } else if store.historyLoading {
+                HStack(spacing: 8) {
+                    ProgressView().controlSize(.small)
+                    Text("Loading the cube's 7-day history…")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            } else {
+                Text("The cube stores 7 days of min/avg/max on its flash.")
+                    .font(.caption).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private func sessionStat(_ label: String, _ value: String) -> some View {
@@ -444,32 +387,36 @@ public struct DashboardView: View {
         var worsened: Bool { to > from }
     }
 
-    /// A new band must hold this long before it counts as a real change, so the
-    /// feed doesn't churn every time the AQI grazes a boundary.
-    private static let historyMinHold: TimeInterval = 180
+    /// The air must stay out of its settled band this long before the shift
+    /// counts as a real change, so the feed doesn't churn on boundary grazes
+    /// while still catching a sustained swing.
+    private static let historyMinHold: TimeInterval = 90
 
-    /// Band crossings across the session, newest first. Warm-up readings are
-    /// excluded so boot noise can't fabricate events, and a crossing is only
-    /// logged once the new band has been sustained for `historyMinHold` - brief
-    /// spikes across a boundary are ignored.
+    /// Band changes across the session, newest first. Warm-up readings are
+    /// excluded so boot noise can't fabricate events. A change is logged once the
+    /// air has been *out of the settled band* for `historyMinHold` - tracking the
+    /// departure itself, not a single new band, so a worsening spike that climbs
+    /// through moderate -> sensitive -> unhealthy still registers (it never sits in
+    /// one band long enough otherwise) and settles on the band it lands in.
     private var aqiEvents: [AQIEvent] {
         let sampled = AuraChart.downsample(store.history.filter { !$0.isWarmingUp }, to: 2000)
         guard let first = sampled.first else { return [] }
         var events: [AQIEvent] = []
         var confirmed = AirQuality.aqi(first.aqi)          // the accepted current band
-        var candidate: (band: Severity, since: Date)?      // a different band, not yet held long enough
+        var departedSince: Date?                           // when it first left `confirmed`
+        var current = confirmed                            // latest band while departed
         for r in sampled {
             let band = AirQuality.aqi(r.aqi)
             if band == confirmed {
-                candidate = nil                            // settled back; drop any pending change
-            } else if let c = candidate, c.band == band {
-                if r.receivedAt.timeIntervalSince(c.since) >= Self.historyMinHold {
-                    events.append(AQIEvent(date: c.since, from: confirmed, to: band))
-                    confirmed = band
-                    candidate = nil
-                }
+                departedSince = nil                        // settled back; no change
             } else {
-                candidate = (band, r.receivedAt)           // start timing a new candidate band
+                if departedSince == nil { departedSince = r.receivedAt }
+                current = band
+                if let since = departedSince, r.receivedAt.timeIntervalSince(since) >= Self.historyMinHold {
+                    events.append(AQIEvent(date: since, from: confirmed, to: current))
+                    confirmed = current
+                    departedSince = nil
+                }
             }
         }
         return events.reversed()
@@ -477,27 +424,43 @@ public struct DashboardView: View {
 
     /// Scrollable log of major air-quality changes with timestamps.
     @ViewBuilder
-    private var historyFeed: some View {
+    /// History + Session + On-Device Storage: the right-rail card, stretched to
+    /// match the main column's height.
+    private func railCard(_ latest: Reading) -> some View {
         GlassCard {
-            VStack(alignment: .leading, spacing: 8) {
-                Label("History", systemImage: "clock.arrow.circlepath").font(.headline)
-                let events = aqiEvents
-                if events.isEmpty {
-                    Text("No air-quality changes yet - it's been steady.")
-                        .font(.caption).foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                } else {
-                    ScrollView {
-                        VStack(alignment: .leading, spacing: 8) {
-                            ForEach(events) { historyRow($0) }
-                        }
+            VStack(alignment: .leading, spacing: 14) {
+                // History fills the leftover space and scrolls, so more entries
+                // never grow the rail. Session (one line) and the storage chart
+                // are a fixed footer pinned to the bottom.
+                historySection
+                sessionLine(latest)
+                onDeviceSection
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        }
+    }
+
+    private var historySection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Label("History", systemImage: "clock.arrow.circlepath").font(.headline)
+            let events = aqiEvents
+            if events.isEmpty {
+                Text("No air-quality changes yet - it's been steady.")
+                    .font(.caption).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
+            } else {
+                // The list scrolls inside whatever height is left after the fixed
+                // footer, so a long history never pushes the rail past the grid.
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 8) {
+                        ForEach(events) { historyRow($0) }
                     }
-                    // Capped to sit at about the Today card's height beside it.
-                    .frame(maxHeight: 150)
                 }
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
         }
+        // Greedy: absorbs the rail's leftover vertical space above the footer.
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 
     private func historyRow(_ e: AQIEvent) -> some View {

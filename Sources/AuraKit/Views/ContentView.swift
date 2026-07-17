@@ -26,6 +26,10 @@ public struct ContentView: View {
     public var body: some View {
         PaneDetailView(pane: selection)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            // Rest scroll content below the toolbar (macOS 26's transparent
+            // titlebar otherwise lets the first card sit under the traffic
+            // lights); scrolling still carries content up into the fade.
+            .contentMargins(.top, 10, for: .scrollContent)
             // Frosted fade under the toolbar so content scrolling up dissolves
             // instead of colliding with the title/tabs. Needed on every macOS
             // version: this window's transparent custom titlebar opts out of the

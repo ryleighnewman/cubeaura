@@ -39,8 +39,28 @@ public final class ReadingStore {
     public private(set) var deviceHistoryInfo: DeviceHistoryInfo?
     public private(set) var deviceHistory: [HistorySlot] = []
     public private(set) var historyLoading = false
+    /// When the on-device history was last successfully read, so the Device
+    /// History pane can auto-refresh once the cube has likely logged a new slot
+    /// instead of freezing on the snapshot taken when the pane first opened.
+    public private(set) var deviceHistoryLoadedAt: Date?
     private var historyExpected = 0
     private var pendingHistory: [HistorySlot] = []
+
+    /// Memoized day digest. `DailyReport.today` walks the whole day's slice, and
+    /// the dashboard reads it during every body pass (chart hovers, drags, window
+    /// resizes, not just new readings). The history's tail id and count uniquely
+    /// identify its state, so cache on that and only rebuild when it changes.
+    /// `@ObservationIgnored` keeps the cache out of the observation graph so
+    /// filling it inside the getter never counts as a state mutation.
+    @ObservationIgnored private var todayReportCache: (id: UUID?, count: Int, report: DailyReport?)?
+    public var todayReport: DailyReport? {
+        let id = history.last?.id
+        let count = history.count
+        if let c = todayReportCache, c.id == id, c.count == count { return c.report }
+        let report = DailyReport.today(from: history)
+        todayReportCache = (id, count, report)
+        return report
+    }
 
     public var autoReconnect = true
     /// Continuously connects to the AirCube whenever one is present and the user
@@ -117,9 +137,14 @@ public final class ReadingStore {
         self.availablePorts = SerialPort.availablePorts()
         loadPersisted()
         loadSessions()
-        startDeviceWatch()
-        // Enforce the retention setting once per launch (async, off-main).
-        HistoryArchive.prune()
+        if ScreenshotMode.isOn {
+            // Frozen for screenshots: no serial connection, no ingestion, no
+            // pruning. latest/connection are set once loadPersisted finishes.
+        } else {
+            startDeviceWatch()
+            // Enforce the retention setting once per launch (async, off-main).
+            HistoryArchive.prune()
+        }
     }
 
     private static func makePersistURL() -> URL? {
@@ -155,6 +180,12 @@ public final class ReadingStore {
             // counter (it is NOT seeded with the loaded backlog), so views that
             // show it next to the session duration read correctly.
             self.didLoadPersisted = true
+            if ScreenshotMode.isOn {
+                // Present the loaded snapshot as a live, connected reading.
+                self.latest = self.history.last
+                self.connection = .connected
+                self.totalReadings = self.history.count
+            }
         }
     }
 
@@ -602,6 +633,7 @@ public final class ReadingStore {
             s.date = now.addingTimeInterval(-Double(n - 1 - i) * window)
             return s
         }
+        deviceHistoryLoadedAt = now
     }
 
     // MARK: - Recording control

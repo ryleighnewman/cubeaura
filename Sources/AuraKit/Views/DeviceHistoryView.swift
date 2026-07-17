@@ -20,6 +20,8 @@ public struct DeviceHistoryView: View {
     /// Selection popup drag offset, same interaction as the Data pane's panel.
     @State private var panelOffset: CGSize = .zero
     @GestureState private var panelDrag: CGSize = .zero
+    @State private var pillOffset: CGSize = .zero
+    @GestureState private var pillDrag: CGSize = .zero
 
     public init() {}
 
@@ -46,15 +48,19 @@ public struct DeviceHistoryView: View {
                     .disabled(store.deviceHistory.isEmpty)
             }
         }
-        .onAppear {
-            if store.deviceHistory.isEmpty, store.isConnected, !store.historyLoading {
-                store.loadDeviceHistory()
-            }
-        }
-        .onChange(of: store.isConnected) { _, connected in
-            // Load when the cube connects while this tab is already open.
-            if connected, store.deviceHistory.isEmpty, !store.historyLoading {
-                store.loadDeviceHistory()
+        // Keep the on-device history current while this pane is visible. The cube
+        // records a new aggregated slot every window (default 5 min), so re-read
+        // on that cadence instead of freezing on the first snapshot. The task is
+        // cancelled when the pane isn't shown, so no paging runs in the background,
+        // and it restarts on connect so plugging in loads promptly.
+        .task(id: store.isConnected) {
+            while !Task.isCancelled {
+                let window = store.deviceHistoryInfo?.windowSeconds ?? 300
+                let stale = store.deviceHistoryLoadedAt.map { Date().timeIntervalSince($0) >= window } ?? true
+                if store.isConnected, !store.historyLoading, store.deviceHistory.isEmpty || stale {
+                    store.loadDeviceHistory()
+                }
+                try? await Task.sleep(for: .seconds(max(60, window)))
             }
         }
         .confirmationDialog("Clear the device's stored history?",
@@ -169,8 +175,13 @@ public struct DeviceHistoryView: View {
     }
 
     private func stepZoom(_ factor: Double) {
-        let z = ChartWindow.zoomed(domain, factor: factor, anchorFraction: 0.5,
+        var z = ChartWindow.zoomed(domain, factor: factor, anchorFraction: 0.5,
                                    within: slotSpan, minWidth: 600)
+        // Jump to the full span once mostly out (see AuraChart.stepZoom).
+        if factor > 1 {
+            let total = slotSpan.upperBound.timeIntervalSince(slotSpan.lowerBound)
+            if z.upperBound.timeIntervalSince(z.lowerBound) > total * 0.7 { z = slotSpan }
+        }
         withAnimation(.smooth(duration: 0.25)) { visibleDomain = isFull(z) ? nil : z }
     }
 
@@ -189,9 +200,13 @@ public struct DeviceHistoryView: View {
     }
 
     @ViewBuilder private var zoomControls: some View {
+        let atFull = isFull(domain)
         HStack(spacing: 7) {
-            Button { stepZoom(1.6) } label: { Image(systemName: "minus") }.help("Zoom out")
+            Button { stepZoom(2.0) } label: { Image(systemName: "minus") }
+                .help(atFull ? "Showing all data" : "Zoom out")
                 .accessibilityLabel("Zoom out")
+                .disabled(atFull)
+                .opacity(atFull ? 0.35 : 1)
             Text(windowLabel).font(.caption2.monospacedDigit()).foregroundStyle(.secondary).frame(minWidth: 34)
             Button { stepZoom(0.625) } label: { Image(systemName: "plus") }.help("Zoom in")
                 .accessibilityLabel("Zoom in")
@@ -207,17 +222,31 @@ public struct DeviceHistoryView: View {
         .padding(.horizontal, 9).padding(.vertical, 5)
         .auraGlassSurface(in: Capsule())
         .overlay(Capsule().strokeBorder(.white.opacity(0.08), lineWidth: 0.5))
+        .contentShape(Capsule())
+        .offset(x: pillOffset.width + pillDrag.width,
+                y: pillOffset.height + pillDrag.height)
+        .gesture(
+            DragGesture(minimumDistance: 3)
+                .updating($pillDrag) { v, state, _ in state = v.translation }
+                .onEnded {
+                    pillOffset.width += $0.translation.width
+                    pillOffset.height += $0.translation.height
+                }
+        )
+        .zIndex(10)
+        .help("Drag to move")
         .padding(8)
-    }
-
-    private var deviceNarrative: MetricNarrative? {
-        GraphSummary.narrative(forSlots: visibleSlots, metric: metric, tempUnit: tempUnit)
     }
 
     // MARK: - Chart
 
     private var chartCard: some View {
-        let bands = visibleSlots.compactMap { $0.band(for: metric) }
+        // Compute the visible slots ONCE and thread them through the chart, the
+        // y-domain, the header stats, and the narrative, instead of each
+        // re-filtering the full device history independently every render.
+        let slots = visibleSlots
+        let yDom = yDomain(for: slots)
+        let bands = slots.compactMap { $0.band(for: metric) }
         let mn = bands.map { conv($0.min) }.min() ?? 0
         let mx = bands.map { conv($0.max) }.max() ?? 0
         let avg = bands.isEmpty ? 0 : bands.map { conv($0.avg) }.reduce(0, +) / Double(bands.count)
@@ -231,13 +260,13 @@ public struct DeviceHistoryView: View {
                         .lineLimit(1)
                 }
 
-                chart
+                chart(slots: slots, yDom: yDom)
                     .frame(height: 280)
                     .chartTrackpad(onPan: handlePan, onZoom: handleZoom)
                     .overlay(alignment: .bottomTrailing) { zoomControls }
                     .axisTitles(x: "Time", y: yLabel)
 
-                if let narrative = deviceNarrative {
+                if let narrative = GraphSummary.narrative(forSlots: slots, metric: metric, tempUnit: tempUnit) {
                     GraphSummaryView(narrative)
                 }
             }
@@ -245,30 +274,33 @@ public struct DeviceHistoryView: View {
     }
 
     /// Y span of the visible min/max bands, padded; anchors the color ramp.
-    private var yDomain: ClosedRange<Double> {
-        let bands = visibleSlots.compactMap { $0.band(for: metric) }
+    private func yDomain(for slots: [HistorySlot]) -> ClosedRange<Double> {
+        let bands = slots.compactMap { $0.band(for: metric) }
         let lo = bands.map { conv($0.min) }.min() ?? 0
         let hi = bands.map { conv($0.max) }.max() ?? 1
         return SeverityRamp.paddedDomain(lo, hi, floor: metric.valueFloor)
     }
 
-    private var chart: some View {
-        let yDom = yDomain
+    private func chart(slots: [HistorySlot], yDom: ClosedRange<Double>) -> some View {
+        // The band gradients depend only on yDom (not on the individual slot), so
+        // build them once here rather than reallocating per-slot in the ForEach.
+        let areaStyle: AnyShapeStyle = severityColored
+            ? AnyShapeStyle(SeverityRamp.areaGradient(for: metric, in: yDom, tempUnit: tempUnit, opacity: 0.20))
+            : AnyShapeStyle(metric.tint.opacity(0.16))
+        let lineStyle: AnyShapeStyle = severityColored
+            ? AnyShapeStyle(SeverityRamp.lineGradient(for: metric, in: yDom, tempUnit: tempUnit))
+            : AnyShapeStyle(metric.tint)
         return Chart {
-            ForEach(visibleSlots) { slot in
+            ForEach(slots) { slot in
                 if let b = slot.band(for: metric) {
                     AreaMark(x: .value("Time", slot.date),
                              yStart: .value("Min", conv(b.min)),
                              yEnd: .value("Max", conv(b.max)))
-                        .foregroundStyle(severityColored
-                            ? AnyShapeStyle(SeverityRamp.areaGradient(for: metric, in: yDom, tempUnit: tempUnit, opacity: 0.20))
-                            : AnyShapeStyle(metric.tint.opacity(0.16)))
+                        .foregroundStyle(areaStyle)
                         .interpolationMethod(.catmullRom)
                     LineMark(x: .value("Time", slot.date),
                              y: .value("Avg", conv(b.avg)))
-                        .foregroundStyle(severityColored
-                            ? AnyShapeStyle(SeverityRamp.lineGradient(for: metric, in: yDom, tempUnit: tempUnit))
-                            : AnyShapeStyle(metric.tint))
+                        .foregroundStyle(lineStyle)
                         .lineStyle(StrokeStyle(lineWidth: 2.5, lineCap: .round))
                         .interpolationMethod(.catmullRom)
                 }
@@ -284,7 +316,7 @@ public struct DeviceHistoryView: View {
                 PointMark(x: .value("Time", slot.date), y: .value("Avg", conv(b.avg)))
                     .foregroundStyle(AirQuality.classify(metric, b.avg).color)
                     .annotation(position: frac > 0.62 ? .bottom : .top, spacing: 6,
-                                overflowResolution: .init(x: .fit(to: .chart), y: .fit(to: .chart))) {
+                                overflowResolution: .init(x: .fit(to: .plot), y: .fit(to: .plot))) {
                         VStack(spacing: 1) {
                             Text("\(metric.format(conv(b.avg)))\(metric.unit(tempUnit))").font(.caption.weight(.semibold).monospacedDigit())
                             Text(AirQuality.classify(metric, b.avg).label)

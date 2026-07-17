@@ -29,7 +29,7 @@ public struct LEDScaleBar: View {
                     Capsule()
                         .fill(LinearGradient(colors: Self.rampColors,
                                              startPoint: .leading, endPoint: .trailing))
-                        .opacity(showMarker ? 1 : 0.35)
+                        .opacity(showMarker ? 0.75 : 0.3)
                     if showMarker {
                         Circle()
                             .fill(DeviceColor.color(forAQI: aqi))
