@@ -33,6 +33,10 @@ public struct AuraChart: View {
     private let externalVisible: Binding<ClosedRange<Date>?>?
     private let opts: AnalysisOptions
     @State private var hoverDate: Date?
+    /// Screen position (chart-space) of the hovered point, so the analysis chart
+    /// can float its callout as a top-most overlay clamped inside the frame,
+    /// instead of a chart annotation that neighbouring cards/overlays cover.
+    @State private var hoverPoint: CGPoint?
     @State private var internalSelection: ClosedRange<Date>?
     @State private var internalVisible: ClosedRange<Date>?
     @State private var plotWidth: CGFloat = 1
@@ -115,7 +119,7 @@ public struct AuraChart: View {
         if analysis {
             chart(data: data, dom: dom, yDom: yDom)
                 .chartOverlay { proxy in
-                    GeometryReader { geo in analysisLayer(proxy: proxy, geo: geo) }
+                    GeometryReader { geo in analysisLayer(proxy: proxy, geo: geo, data: data) }
                 }
                 .chartTrackpad(onPan: handlePan, onZoom: handleZoom)
                 .frame(height: height)
@@ -125,6 +129,9 @@ public struct AuraChart: View {
                 // only with analysis tools on) goes bottom-left over oldest data.
                 .overlay(alignment: .topTrailing) { zoomControls }
                 .overlay(alignment: .bottomLeading) { legend(dataCount: data.count) }
+                // Hover callout LAST, so it sits above every other layer, and
+                // clamped inside the frame so it never spills behind a neighbour.
+                .overlay { hoverCallout(data: data) }
                 .axisTitles(x: xAxisTitle, y: yAxisLabel)
         } else {
             chart(data: data, dom: dom, yDom: yDom)
@@ -242,13 +249,12 @@ public struct AuraChart: View {
                 PointMark(x: .value("Time", pt.receivedAt),
                           y: .value(metric.name, hv))
                     .foregroundStyle(metric.severity(pt).color).symbolSize(90)
-                    // Fit to the PLOT, not the chart: the plot is clipped
-                    // (`.chartPlotStyle { $0.clipped() }`), so a callout allowed to
-                    // spill into the axis margin gets cut off at the plot's border.
-                    // Keeping it inside the plot lets it float over the graph intact.
+                    // The analysis chart draws its callout as a top-most overlay
+                    // (see hoverCallout) so nothing covers it; only the plain chart
+                    // keeps the inline annotation.
                     .annotation(position: annotationSide(for: hv, in: yDom), spacing: 6,
                                 overflowResolution: .init(x: .fit(to: .plot), y: .fit(to: .plot))) {
-                        callout(pt)
+                        if !analysis { callout(pt) }
                     }
             }
         }
@@ -324,7 +330,7 @@ public struct AuraChart: View {
     // MARK: - Analysis overlay (selection + handles + hover)
 
     @ViewBuilder
-    private func analysisLayer(proxy: ChartProxy, geo: GeometryProxy) -> some View {
+    private func analysisLayer(proxy: ChartProxy, geo: GeometryProxy, data: [Reading]) -> some View {
         if let plotAnchor = proxy.plotFrame {
             let plot = geo[plotAnchor]
             ZStack(alignment: .topLeading) {
@@ -334,8 +340,15 @@ public struct AuraChart: View {
                     .position(x: plot.midX, y: plot.midY)
                     .onContinuousHover { phase in
                         switch phase {
-                        case .active(let p): hoverDate = proxy.value(atX: p.x, as: Date.self)
-                        case .ended: hoverDate = nil
+                        case .active(let p):
+                            hoverDate = proxy.value(atX: p.x, as: Date.self)
+                            if let hd = hoverDate, let pt = AuraChart.nearest(hd, in: data),
+                               let px = proxy.position(forX: pt.receivedAt),
+                               let py = proxy.position(forY: metric.value(pt, tempUnit: tempUnit)) {
+                                hoverPoint = CGPoint(x: plot.minX + px, y: plot.minY + py)
+                            }
+                        case .ended:
+                            hoverDate = nil; hoverPoint = nil
                         }
                     }
                     .gesture(
@@ -629,6 +642,28 @@ public struct AuraChart: View {
     }
 
     // MARK: - Formatting & axis
+
+    /// The hover callout for the analysis chart, drawn as a top-most overlay at
+    /// the hovered point and clamped inside the chart frame -- so it always sits
+    /// above every other layer and never spills out to be covered by a neighbour,
+    /// whether it lands above or below the point.
+    @ViewBuilder
+    private func hoverCallout(data: [Reading]) -> some View {
+        if selBinding.wrappedValue == nil, let hp = hoverPoint,
+           let hd = hoverDate, let pt = AuraChart.nearest(hd, in: data) {
+            GeometryReader { geo in
+                let half = CGSize(width: 82, height: 42)   // generous estimate for clamping
+                let gap: CGFloat = 16
+                let above = hp.y - gap - half.height
+                let below = hp.y + gap + half.height
+                let y0 = (above - half.height < 4) ? below : above
+                let cy = min(max(y0, half.height + 2), geo.size.height - half.height - 2)
+                let cx = min(max(hp.x, half.width + 2), geo.size.width - half.width - 2)
+                callout(pt).fixedSize().position(x: cx, y: cy)
+            }
+            .allowsHitTesting(false)
+        }
+    }
 
     private func callout(_ pt: Reading) -> some View {
         let severity = metric.severity(pt)
