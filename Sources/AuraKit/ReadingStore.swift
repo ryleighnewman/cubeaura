@@ -9,6 +9,16 @@ public struct MetricSummary: Sendable, Equatable {
     public let current: Double
 }
 
+/// A sustained air-quality band change: the room left one band and settled into
+/// another for long enough to matter. `date` is when the shift began.
+public struct BandEvent: Identifiable, Sendable, Equatable {
+    public let id: UUID
+    public let date: Date
+    public let from: Severity
+    public let to: Severity
+    public var worsened: Bool { to > from }
+}
+
 /// Central observable store: owns the serial connection, the latest reading,
 /// the rolling history, the raw line log, and connection state.
 @MainActor
@@ -61,6 +71,32 @@ public final class ReadingStore {
         todayReportCache = (id, count, report)
         return report
     }
+
+    /// Stable, append-only log of sustained air-quality band changes. Built once
+    /// from loaded history, then appended to as live readings arrive. It is NOT
+    /// recomputed from the rolling history each render, so timestamps never jitter
+    /// and old readings sliding out of the large in-memory buffer can't resurface
+    /// or reorder past events. The dashboard reads this directly.
+    public private(set) var bandEvents: [BandEvent] = []
+    /// The band the room is currently confirmed to be in, when it settled into
+    /// that band, and (if it has since left it) when that departure began. A
+    /// departure only becomes an event once it has held for `bandHold`, so a
+    /// brief spike doesn't log a change.
+    private var bandConfirmed: Severity?
+    private var bandConfirmedSince: Date?
+    private var bandDepartedSince: Date?
+    /// How long the air must stay out of its settled band before the shift is
+    /// logged. Tuned from real data: sensor flicker lives under ~10s, while a
+    /// genuine event (e.g. breathing on the cube) holds well over a minute, so
+    /// 30s cleanly separates the two - responsive to real changes, deaf to noise.
+    private static let bandHold: TimeInterval = 30
+    private static let maxBandEvents = 200
+
+    /// The air-quality band the room is currently settled in, and when it entered
+    /// it. The History feed shows this as a live "now" row so it always reflects
+    /// the present state instead of sitting empty when the air has been steady.
+    public var currentBand: Severity? { bandConfirmed }
+    public var currentBandSince: Date? { bandConfirmedSince }
 
     public var autoReconnect = true
     /// Continuously connects to the AirCube whenever one is present and the user
@@ -176,6 +212,11 @@ public final class ReadingStore {
                     self.history.removeFirst(self.history.count - self.maxHistory)
                 }
             }
+            // Build the band-event log from the merged history. Any live readings
+            // that arrived during the decode were already fed through trackBand;
+            // this reset + replay folds the loaded backlog in front of them so the
+            // log is consistent regardless of load ordering.
+            self.rebuildBandEvents()
             // Only now is it safe to persist. `totalReadings` stays a per-session
             // counter (it is NOT seeded with the loaded backlog), so views that
             // show it next to the session duration read correctly.
@@ -405,6 +446,7 @@ public final class ReadingStore {
         if history.count > maxHistory + 1024 {
             history.removeFirst(history.count - maxHistory)
         }
+        trackBand(reading)
 
         if recordingState == .recording {
             recordingReadings.append(reading)
@@ -416,6 +458,54 @@ public final class ReadingStore {
         if totalReadings - lastSavedCount >= saveEvery {
             persistNow()
         }
+    }
+
+    // MARK: - Air-quality band history
+
+    /// Feed one reading through the band state machine, appending a `BandEvent`
+    /// only when a departure from the confirmed band has held for `bandHold`.
+    /// Runs once per reading and keeps its state between calls, so events are
+    /// stable and appear in real time (not recomputed each render). Warm-up
+    /// readings are skipped so boot noise can't fabricate a change. `from` is
+    /// always the previous confirmed band and `to` the new one, so no event is
+    /// ever "moderate -> moderate".
+    private func trackBand(_ r: Reading) {
+        guard !r.isWarmingUp else { return }
+        let band = AirQuality.aqi(r.aqi)
+        guard let confirmed = bandConfirmed else {
+            bandConfirmed = band           // first real reading anchors the band
+            bandConfirmedSince = r.receivedAt
+            bandDepartedSince = nil
+            return
+        }
+        if band == confirmed {
+            bandDepartedSince = nil         // settled back into the band; no change
+            return
+        }
+        // Out of the confirmed band. Time the departure from when it began; a
+        // climbing spike (moderate -> sensitive -> unhealthy) settles on the band
+        // it lands in because `band` is re-read each call.
+        if bandDepartedSince == nil { bandDepartedSince = r.receivedAt }
+        guard let since = bandDepartedSince,
+              r.receivedAt.timeIntervalSince(since) >= Self.bandHold else { return }
+        bandEvents.append(BandEvent(id: UUID(), date: since, from: confirmed, to: band))
+        if bandEvents.count > Self.maxBandEvents {
+            bandEvents.removeFirst(bandEvents.count - Self.maxBandEvents)
+        }
+        bandConfirmed = band
+        bandConfirmedSince = since           // the new band began when it departed
+        bandDepartedSince = nil
+    }
+
+    /// Rebuild the entire band-event log from the current history. Called once
+    /// after the persisted backlog merges so the log reflects the loaded data,
+    /// then never again - live readings only append via `trackBand`.
+    private func rebuildBandEvents() {
+        bandEvents.removeAll(keepingCapacity: true)
+        bandConfirmed = nil
+        bandConfirmedSince = nil
+        bandDepartedSince = nil
+        for r in history { trackBand(r) }
     }
 
     private func handleStreamEnd(generation: Int) {

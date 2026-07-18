@@ -378,50 +378,6 @@ public struct DashboardView: View {
 
     // MARK: - History / alerts feed
 
-    /// A moment when overall air quality crossed into a different band.
-    private struct AQIEvent: Identifiable {
-        let date: Date
-        let from: Severity
-        let to: Severity
-        var id: Date { date }
-        var worsened: Bool { to > from }
-    }
-
-    /// The air must stay out of its settled band this long before the shift
-    /// counts as a real change, so the feed doesn't churn on boundary grazes
-    /// while still catching a sustained swing.
-    private static let historyMinHold: TimeInterval = 90
-
-    /// Band changes across the session, newest first. Warm-up readings are
-    /// excluded so boot noise can't fabricate events. A change is logged once the
-    /// air has been *out of the settled band* for `historyMinHold` - tracking the
-    /// departure itself, not a single new band, so a worsening spike that climbs
-    /// through moderate -> sensitive -> unhealthy still registers (it never sits in
-    /// one band long enough otherwise) and settles on the band it lands in.
-    private var aqiEvents: [AQIEvent] {
-        let sampled = AuraChart.downsample(store.history.filter { !$0.isWarmingUp }, to: 2000)
-        guard let first = sampled.first else { return [] }
-        var events: [AQIEvent] = []
-        var confirmed = AirQuality.aqi(first.aqi)          // the accepted current band
-        var departedSince: Date?                           // when it first left `confirmed`
-        var current = confirmed                            // latest band while departed
-        for r in sampled {
-            let band = AirQuality.aqi(r.aqi)
-            if band == confirmed {
-                departedSince = nil                        // settled back; no change
-            } else {
-                if departedSince == nil { departedSince = r.receivedAt }
-                current = band
-                if let since = departedSince, r.receivedAt.timeIntervalSince(since) >= Self.historyMinHold {
-                    events.append(AQIEvent(date: since, from: confirmed, to: current))
-                    confirmed = current
-                    departedSince = nil
-                }
-            }
-        }
-        return events.reversed()
-    }
-
     /// Scrollable log of major air-quality changes with timestamps.
     @ViewBuilder
     /// History + Session + On-Device Storage: the right-rail card, stretched to
@@ -443,13 +399,21 @@ public struct DashboardView: View {
     private var historySection: some View {
         VStack(alignment: .leading, spacing: 8) {
             Label("History", systemImage: "clock.arrow.circlepath").font(.headline)
-            let events = aqiEvents
+            // A live "now" row so History always reflects the present state
+            // instead of sitting empty while the air is steady.
+            if let band = store.currentBand, let since = store.currentBandSince {
+                currentBandRow(band, since: since)
+            }
+            let events = Array(store.bandEvents.reversed())   // newest first
             if events.isEmpty {
-                Text("No air-quality changes yet - it's been steady.")
-                    .font(.caption).foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
+                if store.currentBand == nil {
+                    Text("Waiting for readings…")
+                        .font(.caption).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
                 Spacer(minLength: 0)
             } else {
+                Divider().opacity(0.5)
                 // The list scrolls inside whatever height is left after the fixed
                 // footer, so a long history never pushes the rail past the grid.
                 ScrollView {
@@ -463,7 +427,25 @@ public struct DashboardView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 
-    private func historyRow(_ e: AQIEvent) -> some View {
+    /// Live current-band status: a colored dot, the band name, and how long the
+    /// air has held it. Updates as readings arrive, so the feed is never a dead
+    /// empty box when nothing has crossed a band line yet.
+    private func currentBandRow(_ band: Severity, since: Date) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: "circle.fill")
+                .font(.system(size: 9))
+                .foregroundStyle(band.color.soft)
+            VStack(alignment: .leading, spacing: 1) {
+                Text("Air quality: \(band.label)")
+                    .font(.caption.weight(.medium)).foregroundStyle(.primary).lineLimit(1)
+                Text("steady since \(since.formatted(.dateTime.month().day().hour().minute()))")
+                    .font(.caption2).foregroundStyle(.secondary).monospacedDigit()
+            }
+            Spacer(minLength: 0)
+        }
+    }
+
+    private func historyRow(_ e: BandEvent) -> some View {
         Button { auraJumpToData(around: e.date) } label: {
             HStack(spacing: 8) {
                 Image(systemName: e.worsened ? "arrow.up.right.circle.fill" : "arrow.down.right.circle.fill")
